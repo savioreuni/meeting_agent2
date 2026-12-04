@@ -22,3 +22,6 @@ Thumbs.db
 *.db
 chroma_db/
 faiss_index/
+
+
+.vscode/
