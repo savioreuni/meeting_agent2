@@ -23,14 +23,37 @@ def add_meeting(meeting: Meeting, db: Session):
 
 @tool(args_schema=Meeting)  # AI => Meeting 양식 전달
 def save_meeting(**meeting):  # AI가 칸마다 보낸 값을 meeting 가방(dict) 하나에 담아 받음
-    """ 회의 메모를 정리한 회의록 DB에 새로 저장 """  # AI가 읽는 버튼 이름표
+    """ 회의 메모를 정리한 회의록 DB에 새로 저장 """
     # print(meeting)
     with SessionLocal() as db:  # DB 문 열기 (블록 끝나면 자동으로 닫힘)
-        # 가방 -> Meeting 양식으로 만들어 저장 일꾼에게 전달
+        # Meeting 양식으로 만들어 저장 일꾼에게 전달
         result = add_meeting(Meeting.model_validate(meeting), db)
-    return result
+    return f"{result.id} 회의록 저장 완료"  # ai는 툴 결과를 문자열로 받음!
 
 # ======== TODO : ID로 꺼내기, 조회하기 ===============
+# 회의록 id 조회
+
+
+def get_id_meeting(meeting_id: int, db: Session):
+    row = db.get(MeetingTable, meeting_id)
+    # (어느 서랍=테이블, 몇 번 칸=id) 둘 다 알려줘야 한 줄을 꺼내옴
+    print(row)
+    if row is None:
+        return None  # None값이 get_meeting에 들어감
+    return MeetingRead.model_validate(row)
+    # DB에서 꺼낸 상자(row)를 MeetingRead 양식으로 검사·정리 → DB 없이도 쓸 수 있는 깨끗한 결과로 변환
+
+# 회의록 id로 꺼내오기
+
+
+@tool
+def get_meeting(meeting_id: int):
+    """ 회의록 아이디로 회의록을 DB에서 조회 """
+    with SessionLocal() as db:
+        result = get_id_meeting(meeting_id, db)
+        if result is None:
+            return f"{meeting_id} 회의록 없음."
+    return result
 
 
 if __name__ == "__main__":
@@ -42,6 +65,12 @@ if __name__ == "__main__":
             "action_items": [{"owner": "고양이", "task": "츄르 쇼핑", "due": "2026-12-05"}], }
 
     result = save_meeting.invoke(data)
-    print("??", result)
+    print("save_meeting", result)
 
-TOOLS = [save_meeting]
+    dd = get_meeting.invoke({"meeting_id": 2})
+    print("get_meeting", dd)
+    # db = SessionLocal()
+    # get_id_meeting(99, db)
+
+
+TOOLS = [save_meeting, get_meeting]

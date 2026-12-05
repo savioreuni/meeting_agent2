@@ -1,9 +1,16 @@
 import copy
+import os
 from datetime import date, datetime
 from sqlalchemy import JSON, Date, DateTime, Integer, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from dotenv import load_dotenv
 
-DATABASE_URL = "mysql+pymysql://root:mysql@localhost:3306/meeting_db"
+load_dotenv()
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+if not DATABASE_URL:
+    raise RuntimeError(
+        "DATABASE_URL이 설정되지 않았습니다. .env.example을 참고해 .env를 만들어 주세요.")
 engine = create_engine(
     DATABASE_URL, echo=False
 )
