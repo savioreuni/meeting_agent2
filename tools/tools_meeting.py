@@ -1,5 +1,6 @@
 from datetime import date
 from langchain.tools import tool
+from typing import Literal
 from sqlalchemy.orm import Session
 
 from db.db_meeting import MeetingTable, SessionLocal
@@ -56,6 +57,21 @@ def get_meeting(meeting_id: int):
     return result
 
 
+# 회의록의 할 일(action_items) 하나 수정
+@tool
+def update_action_item(meeting_id: int, item_no: int, field: Literal["owner", "task", "due"], value: str):
+    """ 회의록의 할 일 하나에서 한 칸(owner/task/due)만 수정. item_no는 1부터. due는 YYYY-MM-DD """
+    with SessionLocal() as db:
+        row = db.get(MeetingTable, meeting_id)
+        if row is None:
+            return f"{meeting_id} 회의록 없음."
+        items = [dict(i) for i in row.action_items]  # 할 일 목록을 새로 복사
+        items[item_no - 1][field] = value  # 복사본에서 수정 (사람은 1번부터, 리스트는 0번부터)
+        row.action_items = items  # 수정한 새 목록으로 통째로 갈아끼우기 → 그래야 DB가 바뀐 걸 앎
+        db.commit()  # 이미 꺼낸 row라 db.add 없이 commit만
+    return f"{meeting_id}번 회의록 {item_no}번째 할 일 {field} → {value} 수정 완료"
+
+
 if __name__ == "__main__":
     data = {"title": "주간회의",
             "meeting_date": "2026-12-12",
@@ -73,4 +89,4 @@ if __name__ == "__main__":
     # get_id_meeting(99, db)
 
 
-TOOLS = [save_meeting, get_meeting]
+TOOLS = [save_meeting, get_meeting, update_action_item]
