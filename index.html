@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>회의록 에이전트</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: "Pretendard", "Malgun Gothic", sans-serif;
+    background: #f4f5f7; color: #222; height: 100vh; display: flex; justify-content: center;
+  }
+  .app { width: 100%; max-width: 760px; display: flex; flex-direction: column; height: 100vh; }
+  header {
+    padding: 14px 18px; background: #fff; border-bottom: 1px solid #e3e5e8;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 17px; margin: 0 auto 0 0; }
+  header label { font-size: 13px; color: #666; }
+  header input { width: 130px; padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; }
+  button {
+    padding: 7px 12px; border: none; border-radius: 6px; cursor: pointer;
+    background: #3b6cf6; color: #fff; font-size: 14px;
+  }
+  button.gray { background: #8a8f98; }
+  button.green { background: #22a06b; }
+  button.orange { background: #e2852a; }
+  button.red { background: #d9483b; }
+  button:disabled { opacity: .5; cursor: default; }
+
+  #chat { flex: 1; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 80%; padding: 10px 13px; border-radius: 12px; white-space: pre-wrap; line-height: 1.5; font-size: 14px; }
+  .user { align-self: flex-end; background: #3b6cf6; color: #fff; border-bottom-right-radius: 3px; }
+  .ai { align-self: flex-start; background: #fff; border: 1px solid #e3e5e8; border-bottom-left-radius: 3px; }
+  .sys { align-self: center; background: none; color: #999; font-size: 12px; padding: 2px; }
+  .err { align-self: center; background: #fdecea; color: #b3261e; font-size: 13px; }
+
+  .approval {
+    align-self: stretch; background: #fffaf0; border: 1px solid #f1d39a; border-radius: 12px; padding: 14px;
+    font-size: 14px;
+  }
+  .approval h3 { margin: 0 0 10px; font-size: 15px; }
+  .approval table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+  .approval td { padding: 5px 6px; border-bottom: 1px solid #f1e3c4; vertical-align: top; }
+  .approval td:first-child { color: #8a6d2f; width: 110px; white-space: nowrap; }
+  .approval .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .approval input, .approval select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; }
+  .approval input { flex: 1; min-width: 140px; }
+  .approval.done { opacity: .6; }
+
+  footer { padding: 12px; background: #fff; border-top: 1px solid #e3e5e8; display: flex; gap: 8px; }
+  footer textarea {
+    flex: 1; resize: none; height: 64px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 8px;
+    font-family: inherit; font-size: 14px;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>📝 회의록 에이전트</h1>
+    <label>u_id</label>
+    <input id="uid">
+    <button class="gray" id="newChat">새 대화</button>
+  </header>
+
+  <div id="chat"></div>
+
+  <footer>
+    <textarea id="text" placeholder="회의 메모를 입력하세요 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+    <button id="send">보내기</button>
+  </footer>
+</div>
+
+<script>
+  const chat = document.getElementById("chat");
+  const uidInput = document.getElementById("uid");
+  const textInput = document.getElementById("text");
+  const sendBtn = document.getElementById("send");
+
+  const LABELS = {
+    title: "제목", meeting_date: "날짜", attendees: "참석자",
+    summary: "요약", decisions: "결정 사항", action_items: "할 일",
+  };
+
+  function newUid() {
+    uidInput.value = "user-" + Math.random().toString(36).slice(2, 7);
+    chat.innerHTML = "";
+    addMsg("sys", `새 대화를 시작했어요 (u_id: ${uidInput.value})`);
+  }
+
+  function addMsg(type, text) {
+    const div = document.createElement("div");
+    div.className = "msg " + type;
+    div.textContent = text;
+    chat.appendChild(div);
+    chat.scrollTop = chat.scrollHeight;
+    return div;
+  }
+
+  function setBusy(busy) {
+    sendBtn.disabled = busy;
+    document.querySelectorAll(".approval:not(.done) button").forEach(b => b.disabled = busy);
+  }
+
+  async function callApi(path, params) {
+    const url = path + "?" + new URLSearchParams(params);
+    const res = await fetch(url);
+    const body = await res.text();
+    if (!res.ok) throw new Error(`${res.status} ${body}`);
+    return JSON.parse(body);
+  }
+
+  // 서버 응답 그리기: 글자면 AI 답변, 리스트면 tool_use(승인 대기)가 들어있는지 확인
+  function render(data) {
+    if (typeof data === "string") {
+      addMsg("ai", data || "(빈 응답)");
+      return;
+    }
+    if (Array.isArray(data)) {
+      const texts = data.filter(b => b.type === "text").map(b => b.text).join("\n").trim();
+      if (texts) addMsg("ai", texts);
+      const tool = data.find(b => b.type === "tool_use");
+      if (tool) showApproval(tool);
+      else if (!texts) addMsg("ai", JSON.stringify(data, null, 2));
+      return;
+    }
+    addMsg("ai", JSON.stringify(data, null, 2));
+  }
+
+  function formatValue(v) {
+    if (Array.isArray(v)) {
+      return v.map(x => typeof x === "object"
+        ? `${x.owner ?? "?"}: ${x.task ?? ""}${x.due ? ` (~${x.due})` : ""}`
+        : x).join("\n") || "-";
+    }
+    return v ?? "-";
+  }
+
+  function showApproval(tool) {
+    const args = tool.input || {};
+    const box = document.createElement("div");
+    box.className = "approval";
+
+    const rows = Object.entries(args).map(([k, v]) => {
+      const tr = document.createElement("tr");
+      const th = document.createElement("td");
+      const td = document.createElement("td");
+      th.textContent = LABELS[k] || k;
+      td.textContent = formatValue(v);
+      td.style.whiteSpace = "pre-wrap";
+      tr.append(th, td);
+      return tr;
+    });
+    const table = document.createElement("table");
+    table.append(...rows);
+
+    // 글자(string)인 칸만 수정 대상으로 (리스트 칸은 글자 하나로 바꾸면 형식이 깨짐)
+    const editable = Object.keys(args).filter(k => typeof args[k] === "string");
+
+    box.innerHTML = `<h3>✋ 승인 필요: ${tool.name}</h3>`;
+    box.appendChild(table);
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "row";
+    btnRow.innerHTML = `
+      <button class="green" data-act="승인">승인</button>
+      <button class="orange" data-act="수정">수정</button>
+      <button class="red" data-act="거절">거절</button>`;
+    box.appendChild(btnRow);
+
+    const editRow = document.createElement("div");
+    editRow.className = "row";
+    editRow.style.display = "none";
+    editRow.innerHTML = `
+      <select>${editable.map(k => `<option value="${k}">${LABELS[k] || k}</option>`).join("")}</select>
+      <input placeholder="바꿀 내용">
+      <button class="orange">수정해서 저장</button>`;
+    box.appendChild(editRow);
+
+    const rejectRow = document.createElement("div");
+    rejectRow.className = "row";
+    rejectRow.style.display = "none";
+    rejectRow.innerHTML = `<input placeholder="거절 이유"><button class="red">거절하기</button>`;
+    box.appendChild(rejectRow);
+
+    btnRow.querySelector('[data-act="승인"]').onclick = () => confirm(box, { choice: "승인" });
+    btnRow.querySelector('[data-act="수정"]').onclick = () => {
+      editRow.style.display = editRow.style.display === "none" ? "flex" : "none";
+      rejectRow.style.display = "none";
+    };
+    btnRow.querySelector('[data-act="거절"]').onclick = () => {
+      rejectRow.style.display = rejectRow.style.display === "none" ? "flex" : "none";
+      editRow.style.display = "none";
+    };
+    editRow.querySelector("button").onclick = () => {
+      const key = editRow.querySelector("select").value;
+      const value = editRow.querySelector("input").value.trim();
+      if (!value) return alert("바꿀 내용을 입력하세요");
+      confirm(box, { choice: "수정", key, value });
+    };
+    rejectRow.querySelector("button").onclick = () => {
+      const reject = rejectRow.querySelector("input").value.trim();
+      if (!reject) return alert("거절 이유를 입력하세요");
+      confirm(box, { choice: "거절", reject });
+    };
+
+    chat.appendChild(box);
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  async function confirm(box, params) {
+    box.classList.add("done");
+    box.querySelectorAll("button, input, select").forEach(el => el.disabled = true);
+    const summary = params.choice === "수정" ? `수정: ${LABELS[params.key] || params.key} → ${params.value}`
+                  : params.choice === "거절" ? `거절: ${params.reject}` : "승인";
+    addMsg("user", summary);
+    const loading = addMsg("sys", "처리 중...");
+    setBusy(true);
+    try {
+      render(await callApi("/confirm", { u_id: uidInput.value, ...params }));
+    } catch (e) {
+      addMsg("err", "에러: " + e.message);
+    } finally {
+      loading.remove();
+      setBusy(false);
+    }
+  }
+
+  async function send() {
+    const text = textInput.value.trim();
+    if (!text || sendBtn.disabled) return;
+    if (!uidInput.value.trim()) newUid();
+    textInput.value = "";
+    addMsg("user", text);
+    const loading = addMsg("sys", "AI가 생각 중...");
+    setBusy(true);
+    try {
+      render(await callApi("/chat", { text, u_id: uidInput.value }));
+    } catch (e) {
+      addMsg("err", "에러: " + e.message);
+    } finally {
+      loading.remove();
+      setBusy(false);
+    }
+  }
+
+  sendBtn.onclick = send;
+  textInput.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+  document.getElementById("newChat").onclick = newUid;
+  newUid();
+</script>
+</body>
+</html>
